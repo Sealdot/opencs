@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
 from typing import Any
@@ -29,6 +30,9 @@ class Runtime:
         handoff_reason: str,
         pending_resolution: str,
         max_steps: int = 8,
+        public_reply: str | None = None,
+        handoff_evidence: Callable[[Event, list[dict[str, Any]]], list[dict[str, Any]]]
+        | None = None,
     ) -> None:
         if type(max_steps) is not int or not 1 <= max_steps <= 100:
             raise ValueError("max_steps must be between 1 and 100")
@@ -40,6 +44,10 @@ class Runtime:
         self.agent, self.channel, self.tools, self.policy = agent, channel, tools, policy
         self.handoff_target = deepcopy(handoff_target)
         self.handoff_reason, self.pending_resolution = handoff_reason, pending_resolution
+        if public_reply is not None and not public_reply.strip():
+            raise ValueError("Configured public reply must be nonempty")
+        self.public_reply = public_reply
+        self.handoff_evidence = handoff_evidence
         self.max_steps = max_steps
 
     def _audit(self, event: Event, kind: str, **data: Any) -> str:
@@ -94,7 +102,12 @@ class Runtime:
             return prior
         with self.store.processing(trusted_tenant, event.conversation_id):
             try:
-                self._audit(event, "event_received")
+                self._audit(
+                    event,
+                    "event_received",
+                    customer_id=event.customer_id,
+                    occurred_at=event.occurred_at,
+                )
                 self._interaction(
                     event, event.event_id, "customer_message", event.content, source="input"
                 )
@@ -138,7 +151,8 @@ class Runtime:
             self._audit(event, "agent_decision", decision=decision)
             action = decision["action"]
             if action["type"] == "done":
-                return self._result(event, "completed")
+                # "completed" describes the agent turn, never the business resolution.
+                return self._result(event, "completed", ended_without_action=step == 0)
             if action["type"] == "tool":
                 name, arguments = action["name"], action["arguments"]
                 self._audit(
@@ -238,7 +252,12 @@ class Runtime:
                     )
                     # Delivery acknowledgement never means human acceptance.
                     # Do not automatically roll back responsibility state.
-                    return self._result(event, "pending_human", delivery=delivery["delivery"])
+                    return self._result(
+                        event,
+                        "pending_human",
+                        delivery=delivery["delivery"],
+                        delivery_review_required=delivery["delivery"] != "sent",
+                    )
             with self.store.locked():
                 # Critical final guard after the potentially slow/reentrant agent call.
                 if self.repository.get_conversation(
@@ -246,6 +265,10 @@ class Runtime:
                 ).ai_paused:
                     self._audit(event, "reply_suppressed", action_id=action_id)
                     return self._result(event, "paused")
+                # A deployment can constrain every customer-facing reply to approved copy.
+                text = self.public_reply if self.public_reply is not None else action["text"]
+                if text != action["text"]:
+                    self._audit(event, "reply_replaced", action_id=action_id)
                 self._audit(
                     event,
                     "output_prepared",
@@ -256,7 +279,7 @@ class Runtime:
                     delivery = self.channel.send(
                         tenant_id=event.tenant_id,
                         conversation_id=event.conversation_id,
-                        text=action["text"],
+                        text=text,
                         action_id=action_id,
                     )
                 except TimeoutError:
@@ -267,7 +290,7 @@ class Runtime:
                 self._audit(event, "output_result", action_id=action_id, result=delivery)
                 if delivery["delivery"] != "sent":
                     return self._result(event, delivery["delivery"])
-                self._interaction(event, action_id + ":reply", "agent_message", action["text"])
+                self._interaction(event, action_id + ":reply", "agent_message", text)
         self._audit(event, "step_limit_reached", max_steps=self.max_steps)
         return self._result(event, "step_limit")
 
@@ -300,7 +323,24 @@ class Runtime:
         self, event: Event, intent: str, action_id: str, results: list[dict[str, Any]]
     ) -> dict[str, Any]:
         customer = self.repository.get_customer(event.tenant_id, event.customer_id)
-        successes = [x for x in results if x["status"] == "succeeded"]
+        if self.handoff_evidence is None:
+            successes = [x for x in results if x["status"] == "succeeded"]
+        else:
+            audit = self.store.list_audit(event.tenant_id, event.conversation_id)
+            # Validate sources independently of the per-example projection.
+            sources = {
+                (row["ref"], row["data"]["name"])
+                for row in audit
+                if row["kind"] == "tool_succeeded"
+                and row["tenant_id"] == event.tenant_id
+                and row["conversation_id"] == event.conversation_id
+            }
+            successes = self.handoff_evidence(event, audit)
+            for item in successes:
+                key = (item["evidence_ref"], item["name"])
+                if key not in sources or not self.policy.permits(event.tenant_id, item["name"]):
+                    raise ValueError("Invalid handoff evidence")
+                sources.remove(key)
         return {
             "id": "ho_" + action_id,
             "tenant_id": event.tenant_id,

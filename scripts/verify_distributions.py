@@ -98,7 +98,7 @@ def verify(dist: Path) -> dict[str, Any]:
                 raise AssertionError(f"Unexpected packages in clean environment: {installed}")
             installation: dict[str, Any] = {"kind": kind, "packages": installed, "scenarios": []}
             for fault in FAULTS:
-                report = cwd / f"{fault}.json"
+                report = cwd / "nested reports" / "résumé" / f"{fault}.json"
                 # -I removes cwd/PYTHONPATH. Assert an installed module, then prevent sockets.
                 command = (
                     "import pathlib, runpy, socket, sys, opencs\n"
@@ -139,6 +139,35 @@ def verify(dist: Path) -> dict[str, Any]:
                         "report": data,
                     }
                 )
+            reviews = {}
+            for case, reason in (
+                ("control", None),
+                ("two-turns", None),
+                ("note-503", "context_failed"),
+                ("team-timeout", "assignment_unknown"),
+                ("open-timeout", "open_unknown"),
+                ("unsupported-promise", "draft_replaced"),
+                ("early-done", "turn_without_handoff"),
+            ):
+                output = cwd / "checks" / f"{case}.json"
+                command = (
+                    "import runpy, socket, sys\n"
+                    "def blocked(*args, **kwargs):\n"
+                    "    raise AssertionError('Offline check attempted network access')\n"
+                    "socket.socket = socket.create_connection = blocked\n"
+                    f"sys.argv = ['check', '--case', {case!r}, '--output', {str(output)!r}]\n"
+                    "runpy.run_module('opencs.check', run_name='__main__')\n"
+                )
+                run([str(python), "-I", "-c", command], cwd, expected=int(reason is not None))
+                review = json.loads(output.read_text())
+                assert review["offline_passed"] is (reason is None)
+                assert review["human_acceptance"] == "not_verified"
+                if reason:
+                    assert reason in review["reasons"]
+                else:
+                    assert review["facts_in_note"] == 2
+                reviews[case] = review
+            installation["handoff_reviews"] = reviews
             evidence["installations"].append(installation)
         extracted = root / "sdist-source"
         with tarfile.open(sdist) as archive:
@@ -169,7 +198,7 @@ def main() -> None:
     evidence = verify(args.dist)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(evidence, indent=2) + "\n")
-    print("PASS: fresh wheel + sdist installs; eight expected scenario outcomes; identical rebuild")
+    print("PASS: fresh wheel + sdist installs; 22 expected offline outcomes; identical rebuild")
 
 
 if __name__ == "__main__":

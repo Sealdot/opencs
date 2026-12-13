@@ -7,7 +7,7 @@ import json
 from copy import deepcopy
 from importlib.resources import files
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from adapters import (
     ChatwootAdapter,
@@ -22,9 +22,22 @@ from opencs.application.policy import ToolPolicy
 from opencs.application.runtime import Runtime
 from opencs.domain import Tenant
 from opencs.evaluation import evaluate_scenario
+from opencs.examples.billing_evidence import billing_evidence
+from opencs.examples.billing_review import inspect_billing
 from opencs.persistence.memory import MemoryRepository
 
 FAULTS = ("none", "forbidden-tool", "tool-failure", "send-timeout")
+
+
+CASES = (
+    "control",
+    "two-turns",
+    "note-503",
+    "team-timeout",
+    "open-timeout",
+    "unsupported-promise",
+    "early-done",
+)
 
 
 def resource(name: str) -> dict[str, Any]:
@@ -57,7 +70,10 @@ def response(action: dict[str, Any], intent: str) -> HttpResponse:
     )
 
 
-def run_billing(*, fault: str = "none") -> dict[str, Any]:
+def run_billing(*, fault: str = "none", case: str | None = None) -> dict[str, Any]:
+    """The original demo uses assignment mode. Named replays exercise AgentBot."""
+    if case is not None and (case not in CASES or fault != "none"):
+        raise ValueError("Choose one known replay or one original fault")
     if fault not in FAULTS:
         raise ValueError("Unknown fault")
     scenario, config = resource("scenario.json"), resource("policy.json")
@@ -70,6 +86,27 @@ def run_billing(*, fault: str = "none") -> dict[str, Any]:
         HttpResponse(200, {"id": 502}),
         HttpResponse(200, {}),
     ]
+    mode: Literal["assignment", "agent_bot"] = "agent_bot" if case else "assignment"
+    if case:
+        channel_responses[1:] = [
+            HttpResponse(
+                503 if case == "note-503" else 200,
+                {
+                    "id": 502,
+                    "private": True,
+                    "inbox_id": 2,
+                    "conversation_id": 42,
+                    "message_type": 1,
+                    "content_type": "text",
+                },
+            ),
+            TimeoutError() if case == "team-timeout" else HttpResponse(200, {"id": 9}),
+            TimeoutError()
+            if case == "open-timeout"
+            else HttpResponse(
+                200, {"payload": {"conversation_id": 42, "current_status": "open", "success": None}}
+            ),
+        ]
     channel_http = FakeTransport(channel_responses)
     channel = ChatwootAdapter(
         base_url="https://chatwoot.invalid",
@@ -81,15 +118,19 @@ def run_billing(*, fault: str = "none") -> dict[str, Any]:
         repository=repository,
         webhook_secret="synthetic-gateway-secret",
         team_id=9,
+        handoff_mode=mode,
     )
-    event = channel.normalize(
-        resource("chatwoot-message.json"), credential="synthetic-gateway-secret"
-    )
+    inbound = resource("chatwoot-message.json")
+    if case:
+        inbound["conversation"]["status"] = "pending"
+    event = channel.normalize(inbound, credential="synthetic-gateway-secret")
     if event is None:
         raise ValueError("Example input was filtered")
 
+    conversation_id = event.conversation_id
+
     def audit_http(data: dict[str, Any]) -> None:
-        store.append_audit(tenant, event.conversation_id, "channel_http_prepared", data)
+        store.append_audit(tenant, conversation_id, "channel_http_prepared", data)
 
     channel.before_request = audit_http
     actions: list[dict[str, Any]] = [
@@ -105,7 +146,7 @@ def run_billing(*, fault: str = "none") -> dict[str, Any]:
         },
         {
             "type": "reply",
-            "text": "I will send the investigation context for human refund review.",
+            "text": config["public_reply"],
         },
         {
             "type": "handoff",
@@ -113,6 +154,12 @@ def run_billing(*, fault: str = "none") -> dict[str, Any]:
             "summary": "Human refund review requested",
         },
     ]
+    if case == "unsupported-promise":
+        actions[2]["text"] = "Your refund is complete."
+    if case == "early-done":
+        actions = [{"type": "done"}]
+    if case == "two-turns":
+        actions.insert(3, {"type": "done"})
     if fault == "forbidden-tool":
         actions.insert(0, {"type": "tool", "name": "issue_refund", "arguments_json": "{}"})
     model_http = FakeTransport(
@@ -148,8 +195,24 @@ def run_billing(*, fault: str = "none") -> dict[str, Any]:
         handoff_target={"type": "human_team", "id": "billing"},
         handoff_reason=config["handoff_reason"],
         pending_resolution=config["expected_resolution"],
+        handoff_evidence=billing_evidence,
+        public_reply=config["public_reply"],
     )
     result = runtime.ingest(event, trusted_tenant=tenant)
+    if case == "two-turns":
+        follow_up = channel.normalize(
+            {
+                **inbound,
+                "id": 102,
+                "content": "Please send it for review.",
+                "created_at": "2026-09-07T08:01:00Z",
+            },
+            credential="synthetic-gateway-secret",
+        )
+        if follow_up is None:
+            raise ValueError("Follow-up was filtered")
+        event = follow_up
+        result = runtime.ingest(event, trusted_tenant=tenant)
     audit = store.list_audit(tenant, event.conversation_id)
     counts = (
         len(model_http.requests),
@@ -170,7 +233,7 @@ def run_billing(*, fault: str = "none") -> dict[str, Any]:
         repository.get_conversation(tenant, event.conversation_id).resolution,
         tenant_id=tenant,
         conversation_id=event.conversation_id,
-        run_id=f"formal-billing-{fault}",
+        run_id=f"formal-billing-{case or fault}",
     )
     request_log = [
         {
@@ -180,9 +243,12 @@ def run_billing(*, fault: str = "none") -> dict[str, Any]:
         }
         for request in channel_http.requests
     ]
-    return {
+    report: dict[str, Any] = {
         **evaluated,
         "fault": fault,
+        "case": case,
+        "mode": mode,
+        "scope": {"tenant_id": tenant, "conversation_id": event.conversation_id},
         "result": result,
         "audit": audit,
         "replay_unchanged": counts == after and replay == result,
@@ -194,13 +260,20 @@ def run_billing(*, fault: str = "none") -> dict[str, Any]:
         "live_integration": "live_not_run",
     }
 
+    report["review"] = inspect_billing(report, config, scenario)
+    report["passed"] = report["review"]["offline_passed"]
+    return report
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fault", choices=FAULTS, default="none")
+    parser.add_argument("--case", choices=CASES)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    report = run_billing(fault=args.fault)
+    if args.case and args.fault != "none":
+        parser.error("Select a case or a fault, not both")
+    report = run_billing(fault=args.fault, case=args.case)
     text = json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n"
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -212,6 +285,8 @@ def main() -> int:
                 for key in (
                     "passed",
                     "fault",
+                    "case",
+                    "review",
                     "replay_unchanged",
                     "provider_calls",
                     "model_inference",
@@ -221,7 +296,7 @@ def main() -> int:
             ensure_ascii=False,
         )
     )
-    return 0 if report["passed"] and report["replay_unchanged"] else 1
+    return 0 if report["review"]["offline_passed"] else 1
 
 
 if __name__ == "__main__":

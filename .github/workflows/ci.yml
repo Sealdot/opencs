@@ -47,14 +47,14 @@ jobs:
       - run: uv run --no-sync python scripts/check_foundation.py --contracts-only
       - name: Build artifacts outside source
         run: uv run --no-sync python -m scripts.build_package --out "${{ runner.temp }}/opencs-artifacts"
-      - name: Fresh wheel and sdist installs, normal + three fault scenarios each
+      - name: Fresh wheel and sdist installs with offline billing and handoff checks
         run: >-
           uv run --no-sync python -m scripts.verify_distributions
           --dist "${{ runner.temp }}/opencs-artifacts"
           --output "${{ runner.temp }}/opencs-evidence/smoke.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: opencs-0.1.0a1-offline-candidate-py${{ matrix.python-version }}
+          name: opencs-0.1.0a2-offline-candidate-py${{ matrix.python-version }}
           path: |
             ${{ runner.temp }}/opencs-artifacts/
             ${{ runner.temp }}/opencs-evidence/
