@@ -14,7 +14,7 @@ Follow existing specs for conversation, handoff, routing, permissions, resolutio
 and evaluation. A new convention requires a recorded maintainer decision before
 implementation; D1–D6 already have approval and need no repeated approval.
 
-Run the README checks and relevant tests. Adapter changes require synthetic
+Run the [development checks](docs/guide.md#build-and-test) and relevant tests. Adapter changes require synthetic
 integration tests and source/version evidence; distinguish those from live tests.
 When adding a public file, explicitly update `docs/release/public-files.json`;
 unlisted files do not ship. The frozen SOURCE_BASELINE.json describes the original

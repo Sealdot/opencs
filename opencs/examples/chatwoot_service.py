@@ -28,6 +28,7 @@ from opencs.application.policy import ToolPolicy
 from opencs.application.runtime import Runtime
 from opencs.domain import Tenant
 from opencs.examples.billing import resource
+from opencs.examples.billing_evidence import billing_evidence
 from opencs.persistence.memory import MemoryRepository
 
 
@@ -208,6 +209,8 @@ def build_service(config: ServiceConfig) -> Service:
         handoff_target={"type": "human_team", "id": str(config.team_id)},
         handoff_reason=policy["handoff_reason"],
         pending_resolution=policy["expected_resolution"],
+        handoff_evidence=billing_evidence,
+        public_reply=policy["public_reply"],
     )
     webhook = create_chatwoot_app(channel, runtime, ChatwootWebhookVerifier(config.signing_secret))
 

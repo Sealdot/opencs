@@ -9,5 +9,6 @@
   ],
   "refund_execution": "external_human_process",
   "handoff_reason": "refund_requires_approval",
-  "expected_resolution": "pending_human"
+  "expected_resolution": "pending_human",
+  "public_reply": "Refunds require human review. A refund has not been confirmed."
 }

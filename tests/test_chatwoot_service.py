@@ -352,3 +352,62 @@ def test_config_check_and_composition_have_no_network(
     ]:
         with pytest.raises(ValueError, match=f"^Invalid configuration: {name}$"):
             ServiceConfig.from_env({**env, name: value})
+
+
+@pytest.mark.parametrize("response_status", [503, 200])
+def test_second_message_gets_filtered_facts_and_failed_delivery_needs_review(
+    response_status: int,
+) -> None:
+    decisions = actions()
+    provider = Provider(
+        [
+            ("/v1/responses", 200, model(decisions[0])),
+            ("/customer", 200, {"plan": "enterprise", "private_field": "test-only"}),
+            ("/v1/responses", 200, model(decisions[1])),
+            ("/invoice", 200, {"duplicate_charge": True, "amount": 500}),
+            ("/v1/responses", 200, model({"type": "reply", "text": "Refund completed."})),
+            (TARGET + "messages", 200, {"id": 500}),
+            ("/v1/responses", 200, model({"type": "done"})),
+            ("/v1/responses", 200, model(decisions[3])),
+            (
+                TARGET + "messages",
+                response_status,
+                {
+                    "id": 501,
+                    "conversation_id": 42,
+                    "inbox_id": 2,
+                    "private": True,
+                    "message_type": 1,
+                    "content_type": "text",
+                },
+            ),
+        ]
+    )
+    if response_status == 200:
+        provider.steps.extend(
+            [
+                (TARGET + "assignments", 200, {"id": 9}),
+                (
+                    TARGET + "toggle_status",
+                    200,
+                    {"payload": {"current_status": "open", "conversation_id": 42, "success": True}},
+                ),
+            ]
+        )
+    with provider.run() as base:
+        with listening(build_service(config(base))) as port:
+            inbound = resource("chatwoot-message.json")
+            assert request(port, inbound)[1]["status"] == "completed"
+            follow = {**inbound, "id": 102, "content": "Please transfer me."}
+            status, result = request(port, follow)
+            assert status == 200 and result["status"] == "pending_human"
+            assert result["delivery_review_required"] is (response_status == 503)
+            assert result["handoff"]["state"] == "requested"
+            assert request(port, follow) == (status, result)
+            assert request(port, {**follow, "id": 103})[1]["status"] == "paused"
+        assert not provider.steps
+        assert provider.calls[5]["body"]["content"] == resource("policy.json")["public_reply"]
+        note = provider.calls[8]["body"]["content"]
+        assert "private_field" not in note and "test-only" not in note
+        assert len(json.loads(note)["facts"]) == 2
+        assert len(json.loads(note)["evidence_refs"]) == 2

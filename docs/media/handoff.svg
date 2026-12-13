@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="502" viewBox="0 0 1200 502" role="img" aria-labelledby="title desc">
+  <title id="title">OpenCS billing handoff in AgentBot mode</title>
+  <desc id="desc">The AI checks a customer and an invoice. A handoff request pauses public AI replies. The private note, team assignment, and open conversation each need their own receipt. Delivery still requires human acceptance. Stop on failure or uncertainty.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path fill="#587282" d="M0 0L7 4 0 8Z"/></marker>
+    <style>
+      text{font-family:Arial,Helvetica,sans-serif;fill:#102b3d}
+      .eyebrow{font:700 17px monospace;letter-spacing:1px;fill:#2457c9}
+      .box{fill:#fff;stroke:#c6d5dc;stroke-width:1.5}
+      .h{font-weight:700;font-size:25px}.p{font-size:20px;fill:#415968}
+      .link{stroke:#587282;stroke-width:2.5;fill:none;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1200" height="502" rx="22" fill="#f4f7f8"/>
+  <circle cx="56" cy="48" r="13" stroke="#2457c9" fill="none" stroke-width="7"/>
+  <path d="M65 39Q74 48 65 57" stroke="#52bfa4" fill="none" stroke-width="7"/>
+  <text x="86" y="57" font-size="28" font-weight="700">OpenCS</text>
+  <text x="1158" y="54" text-anchor="end" class="eyebrow">BILLING DISPUTE  /  AGENTBOT REPLAY</text>
+  <rect class="box" x="40" y="96" width="304" height="164" rx="14"/>
+  <text class="eyebrow" x="64" y="132">01 / LOOKUP</text>
+  <text class="h" x="64" y="170">Check the charge</text>
+  <text class="p" x="64" y="205">Read customer + invoice</text>
+  <text class="p" x="64" y="233">Keep refund tools blocked</text>
+  <path class="link" d="M345 178H393"/>
+  <rect class="box" x="400" y="96" width="318" height="164" rx="14"/>
+  <text class="eyebrow" x="424" y="132">02 / REQUEST</text>
+  <text class="h" x="424" y="170">Pause AI replies</text>
+  <text class="p" x="424" y="205">Collect verified facts</text>
+  <text class="p" x="424" y="233">Attach audit references</text>
+  <path class="link" d="M719 178H767"/>
+  <rect x="774" y="96" width="386" height="164" rx="14" fill="#122b3c"/>
+  <text class="eyebrow" style="fill:#95e1cc" x="798" y="132">03 / DELIVERY</text>
+  <text class="h" style="fill:white" x="798" y="170">Check each receipt</text>
+  <text class="p" style="fill:#e0ebf0" x="798" y="205">Write note → Assign team</text>
+  <text class="p" style="fill:#e0ebf0" x="798" y="233">→ Open conversation</text>
+  <path class="link" d="M968 260V300H305V334"/>
+  <path class="link" d="M968 300V334"/>
+  <circle cx="968" cy="300" r="5" fill="#587282"/>
+  <rect x="40" y="340" width="542" height="124" rx="14" fill="#fff1d9"/>
+  <text x="64" y="377" class="eyebrow" style="fill:#884900">FAILED OR UNKNOWN</text>
+  <text class="h" x="64" y="413">Stop and reconcile</text>
+  <text class="p" x="64" y="444">Check the provider before any retry.</text>
+  <rect x="616" y="340" width="544" height="124" rx="14" fill="#d9f3ea"/>
+  <text x="640" y="377" class="eyebrow" style="fill:#116752">ALL THREE CONFIRMED</text>
+  <text class="h" x="640" y="413">Wait for a person to accept</text>
+  <text class="p" x="640" y="444">Delivery alone leaves the case pending.</text>
+</svg>

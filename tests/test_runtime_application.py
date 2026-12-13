@@ -687,3 +687,25 @@ def test_malformed_channel_delivery_is_unknown_and_never_blindly_retried(
     assert not any(
         entry.kind == "agent_message" for entry in h.repository.list_interactions("t1", "c1")
     )
+
+
+def test_no_action_and_configured_reply_have_distinct_turn_outcomes() -> None:
+    h = harness(action("done"), action("reply", text="Unverified statement"))
+    h.runtime.public_reply = "Awaiting review."
+    empty = h.runtime.ingest(message(), trusted_tenant="t1")
+    assert empty["ended_without_action"] and empty["resolution"] is None
+    sent = h.runtime.ingest(message("evt2"), trusted_tenant="t1")
+    assert not sent["ended_without_action"] and sent["resolution"] is None
+    assert h.channel.replies[0]["text"] == "Awaiting review."
+    assert h.repository.list_interactions("t1", "c1")[-1].content == "Awaiting review."
+    assert h.kinds().count("reply_replaced") == 1
+
+
+def test_custom_evidence_cannot_introduce_a_new_source() -> None:
+    h = harness(action("handoff", reason="refund_requires_approval", summary="Review"))
+    h.runtime.handoff_evidence = lambda event, audit: [
+        {"name": "get_invoice", "value": {"amount": 100}, "evidence_ref": "not-in-this-scope"}
+    ]
+    result = h.runtime.ingest(message(), trusted_tenant="t1")
+    assert result["status"] == "failed"
+    assert not h.channel.handoffs and "handoff_requested" not in h.kinds()
