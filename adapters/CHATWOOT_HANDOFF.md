@@ -52,6 +52,8 @@ not open conversations. Its output remains a delivery acknowledgement, not a
 verification of the assigned team. Strict response checks above apply to the new
 AgentBot handoff path, not to ordinary public replies.
 
+The billing examples opt into `summary_first=True` to put the reviewer brief first in the formatted JSON note. The default compact, sorted JSON and the canonical replay fingerprint are unchanged. The summary stays in the private message. Both layouts deserialize to the same snapshot.
+
 ## Replay and failure contract
 
 Each adapter instance records handoff delivery results under `(tenant_id, action_id)`.

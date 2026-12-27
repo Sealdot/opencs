@@ -1,0 +1,35 @@
+{
+  "format": "opencs.billing.v1",
+  "scope": {
+    "tenant_id": "studio",
+    "conversation_id": "chat8",
+    "customer_id": "c7"
+  },
+  "expect": {
+    "mode": "agent_bot",
+    "external_conversation_id": "thread4",
+    "team_id": 9,
+    "reply_template": "review_pending",
+    "required_fields": [
+      "plan",
+      "duplicate_charge"
+    ]
+  },
+  "replay_unchanged": true,
+  "events": [
+    {"ref": "r1", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m1", "kind": "event_received", "customer_id": "c7", "occurred_at": "2026-09-07T08:00:00Z", "intent": "billing_dispute"},
+    {"ref": "r2", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m1", "kind": "tool_attempt", "name": "get_customer", "action_id": "a", "arguments": {"customer_id": "c7"}},
+    {"ref": "r3", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m1", "kind": "tool_prepared", "name": "get_customer", "action_id": "a", "authorized": true},
+    {"ref": "r4", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m1", "kind": "tool_succeeded", "name": "get_customer", "action_id": "a", "value": {"plan": "enterprise"}},
+    {"ref": "r5", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m1", "kind": "tool_attempt", "name": "get_invoice", "action_id": "b", "arguments": {"customer_id": "c7"}},
+    {"ref": "r6", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m1", "kind": "tool_prepared", "name": "get_invoice", "action_id": "b", "authorized": true},
+    {"ref": "r7", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m1", "kind": "tool_succeeded", "name": "get_invoice", "action_id": "b", "value": {"duplicate_charge": true, "amount": 500}},
+    {"ref": "r8", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m1", "kind": "reply", "action_id": "p", "template_id": "review_pending", "draft_replaced": false, "target": "thread4", "delivery": "sent", "status": 200},
+    {"ref": "r9", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m2", "kind": "event_received", "customer_id": "c7", "occurred_at": "2026-09-07T08:01:00Z", "intent": "billing_dispute"},
+    {"ref": "r10", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m2", "kind": "handoff_requested", "action_id": "h", "team_id": 9, "reason": "refund_requires_approval"},
+    {"ref": "r11", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m2", "kind": "resolution_recorded", "resolution": "pending_human"},
+    {"ref": "r12", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m2", "kind": "context", "action_id": "h:context", "target": "thread4", "delivery": "sent", "status": 200, "private": true, "facts": {"get_customer": {"ref": "r4", "fields": {"plan": "enterprise"}}, "get_invoice": {"ref": "r7", "fields": {"duplicate_charge": true, "amount": 500}}}},
+    {"ref": "r13", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m2", "kind": "assignment", "action_id": "h:assignment", "target": "thread4", "delivery": "sent", "status": 200, "team_id": 9},
+    {"ref": "r14", "tenant_id": "studio", "conversation_id": "chat8", "event_id": "m2", "kind": "open", "action_id": "h:open", "target": "thread4", "delivery": "sent", "status": 200, "state": "open"}
+  ]
+}

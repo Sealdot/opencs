@@ -33,6 +33,7 @@ class Runtime:
         public_reply: str | None = None,
         handoff_evidence: Callable[[Event, list[dict[str, Any]]], list[dict[str, Any]]]
         | None = None,
+        handoff_summary: Callable[[str, list[dict[str, Any]]], str] | None = None,
     ) -> None:
         if type(max_steps) is not int or not 1 <= max_steps <= 100:
             raise ValueError("max_steps must be between 1 and 100")
@@ -48,6 +49,7 @@ class Runtime:
             raise ValueError("Configured public reply must be nonempty")
         self.public_reply = public_reply
         self.handoff_evidence = handoff_evidence
+        self.handoff_summary = handoff_summary
         self.max_steps = max_steps
 
     def _audit(self, event: Event, kind: str, **data: Any) -> str:
@@ -357,7 +359,11 @@ class Runtime:
             "customer": {"id": customer.id, "organization_id": customer.organization_id},
             "intent": {"primary": intent, "confidence": None},
             "priority": {"level": "normal", "reason": "no_priority_override"},
-            "summary": "Customer request: " + str(event.content),
+            "summary": (
+                self.handoff_summary(intent, deepcopy(successes))
+                if self.handoff_summary is not None
+                else "Customer request: " + str(event.content)
+            ),
             "facts": [
                 json.dumps({"tool": x["name"], "result": x["value"]}, sort_keys=True)
                 for x in successes

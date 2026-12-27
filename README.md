@@ -4,7 +4,7 @@
 
 OpenCS is an open-source Python runtime for teams that connect their own AI agents and business APIs to a support inbox. Replay a billing dispute locally. See which tools ran, what reached the private note, and exactly where delivery stopped.
 
-[Watch the 30-second demo (MP4)](docs/media/opencs.mp4) · [Read a trace](docs/guide.md) · [Roadmap](docs/roadmap.md) · [Apache 2.0](LICENSE)
+[Import your own case](docs/billing-import.md) · [Watch the 30-second demo (MP4)](docs/media/opencs.mp4) · [Read a trace](docs/guide.md) · [Roadmap](docs/roadmap.md) · [Apache 2.0](LICENSE)
 
 ![AgentBot handoff from invoice lookup through private note, team assignment and opening the conversation. Stop on uncertain delivery and verify human acceptance separately.](docs/media/handoff.svg)
 
@@ -31,6 +31,29 @@ Resolution         pending_human
 
 **PASS covers the offline checks.** The example has two query results, a private note and three simulated delivery receipts. A person still has to accept the case. Only an external human process can approve and execute a refund.
 
+## Explore the visual timeline
+
+Download [OpenCS-Replay.html](https://github.com/Sealdot/opencs/releases/download/v0.1.0a5/OpenCS-Replay.html) from the [0.1.0a5 prerelease](https://github.com/Sealdot/opencs/releases/tag/v0.1.0a5) and open it in a current Chromium browser. The standalone Chinese viewer requires no Python installation. To generate the same file from this checkout, use the following command in a writable directory.
+
+```sh
+python -m opencs.replay --output OpenCS-Replay.html
+```
+
+Open the HTML file locally. The [offline viewer](docs/replay.md) shows where an assignment went to the wrong team despite an HTTP 200 response. Inspect billing and human service examples, map a de-identified export, or compare a batch against reviewed expectations. The page runs without a server.
+
+## Try your own regression suite
+
+```sh
+python -m opencs.check --write-examples cases
+python -m opencs.check --batch cases --output review.json
+```
+
+Start with two synthetic exports. The [import guide](docs/billing-import.md) shows how to map a different team's field names, set an independent target and check the facts submitted in a private note. Change one assignment to see the failing case, the source records and a suggested next action. Files stay local. Use de-identified inputs only.
+
+For CI, exit 0 means all cases passed, 1 signals a failed check, and 2 signals invalid input or a command error. The compact report excludes messages, raw tool values and file names.
+
+Use the [regression guide](docs/regression.md) to save a baseline, flag unexpectedly passing negative controls and distinguish new failures from fixes. In the viewer, editing an expectation changes the current match count. The original baseline still determines regressions and fixes. The [extended event format](docs/billing-import.md#record-human-service-observations) also supports explicit pickup, first reply and retry evidence. The viewer displays recorded observations without authenticating a person.
+
 ## Break the handoff
 
 ```sh
@@ -49,6 +72,22 @@ The command intentionally exits **1**. The note was sent, the team assignment is
 | `unsupported-promise` | The approved billing reply replaces a false refund claim and flags the draft | 1 |
 | `early-done` | The agent ends its turn before any investigation or handoff | 1 |
 
+## Simulate human responsibility
+
+```sh
+python -m opencs.check --case first-reply
+python -m opencs.check --case late-callback
+```
+
+| Case | Expected result of the simulation |
+| --- | --- |
+| `human-accepted` | Explicit synthetic acceptance moves the request to accepted |
+| `first-reply` | A separate first service action moves accepted to in progress |
+| `unanswered` | Assignment cannot establish acceptance. The request stays pending |
+| `late-callback` | After failure and retry, the previous attempt's acceptance is rejected |
+
+All four return 0 when the expected transitions and rejections hold, duplicate callbacks have no new effects and AI remains paused on the next customer message. `human_acceptance` remains `not_verified` throughout. The [walkthrough](docs/guide.md) explains how to read simulation evidence.
+
 ## Inspect the evidence
 
 ```sh
@@ -60,7 +99,7 @@ The full trace includes synthetic messages, tool responses and evidence referenc
 
 ## Scope
 
-This checkout is the **0.1.0a2 offline development candidate**. The [previous prerelease](https://github.com/Sealdot/opencs/releases/tag/v0.1.0a1) predates `opencs.check`. Use this checkout or build its wheel for the commands above.
+This is the **0.1.0a5 offline development preview**. Use this checkout or the matching wheel for the commands above. The [release notes](docs/release/ALPHA_RELEASE.md) cover installation, verification and changes since v0.1.0a1.
 
 - The runtime enforces tool permissions before execution, pauses public AI replies on a handoff request and records actions within a tenant and conversation.
 - The billing example restricts public text and selects facts for one dispute. Other applications supply their own policies. [Integration boundaries](docs/guide.md#integration-boundaries)

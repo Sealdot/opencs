@@ -22,7 +22,8 @@ from opencs.application.policy import ToolPolicy
 from opencs.application.runtime import Runtime
 from opencs.domain import Tenant
 from opencs.evaluation import evaluate_scenario
-from opencs.examples.billing_evidence import billing_evidence
+from opencs.examples.billing_evidence import billing_evidence, billing_summary
+from opencs.examples.billing_human import SIMULATIONS, simulate
 from opencs.examples.billing_review import inspect_billing
 from opencs.persistence.memory import MemoryRepository
 
@@ -37,6 +38,7 @@ CASES = (
     "open-timeout",
     "unsupported-promise",
     "early-done",
+    *SIMULATIONS,
 )
 
 
@@ -100,7 +102,9 @@ def run_billing(*, fault: str = "none", case: str | None = None) -> dict[str, An
                     "content_type": "text",
                 },
             ),
-            TimeoutError() if case == "team-timeout" else HttpResponse(200, {"id": 9}),
+            TimeoutError()
+            if case == "team-timeout"
+            else HttpResponse(200, {"id": config["team_id"]}),
             TimeoutError()
             if case == "open-timeout"
             else HttpResponse(
@@ -110,6 +114,7 @@ def run_billing(*, fault: str = "none", case: str | None = None) -> dict[str, An
     channel_http = FakeTransport(channel_responses)
     channel = ChatwootAdapter(
         base_url="https://chatwoot.invalid",
+        summary_first=True,
         account_id=1,
         inbox_id=2,
         tenant_id=tenant,
@@ -117,7 +122,7 @@ def run_billing(*, fault: str = "none", case: str | None = None) -> dict[str, An
         transport=channel_http,
         repository=repository,
         webhook_secret="synthetic-gateway-secret",
-        team_id=9,
+        team_id=config["team_id"],
         handoff_mode=mode,
     )
     inbound = resource("chatwoot-message.json")
@@ -196,6 +201,7 @@ def run_billing(*, fault: str = "none", case: str | None = None) -> dict[str, An
         handoff_reason=config["handoff_reason"],
         pending_resolution=config["expected_resolution"],
         handoff_evidence=billing_evidence,
+        handoff_summary=billing_summary,
         public_reply=config["public_reply"],
     )
     result = runtime.ingest(event, trusted_tenant=tenant)
@@ -253,6 +259,11 @@ def run_billing(*, fault: str = "none", case: str | None = None) -> dict[str, An
         "audit": audit,
         "replay_unchanged": counts == after and replay == result,
         "synthetic_http_requests": {"model": counts[0], "tools": counts[1], "channel": counts[2]},
+        "trace_version": 3,
+        "channel_target": (
+            f"{channel.base_url}/api/v1/accounts/{channel.account_id}/conversations/"
+            f"{inbound['conversation']['id']}"
+        ),
         "channel_requests": request_log,
         "provider_calls": 0,
         "model_inference": False,
@@ -260,6 +271,14 @@ def run_billing(*, fault: str = "none", case: str | None = None) -> dict[str, An
         "live_integration": "live_not_run",
     }
 
+    if case and case in SIMULATIONS:
+        simulation = simulate(case, runtime, event, result["handoff"])
+        simulation["no_new_calls"] = after[:3] == (
+            len(model_http.requests),
+            len(tool_http.requests),
+            len(channel_http.requests),
+        )
+        report["simulation"] = simulation
     report["review"] = inspect_billing(report, config, scenario)
     report["passed"] = report["review"]["offline_passed"]
     return report

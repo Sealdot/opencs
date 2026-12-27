@@ -397,3 +397,17 @@ def test_runtime_never_confuses_agent_bot_delivery_with_human_acceptance(outcome
     assert not any(r["kind"] == "handoff_accepted" for r in audit_log)
     assert len(setup.transport.requests) == 3
     assert agent.calls == 1
+
+
+def test_pretty_summary_keeps_same_note_and_canonical_replay_key() -> None:
+    setup = Setup()
+    setup.adapter.summary_first = True
+    setup.snapshot["summary"] = "Duplicate charge 待核实"
+    result = setup.handoff()
+    body = setup.transport.requests[0].json_body
+    assert body and body["private"] is True
+    assert body["content"].startswith('{\n  "summary":')
+    assert json.loads(body["content"]) == setup.snapshot
+    reordered = dict(reversed(list(setup.snapshot.items())))
+    assert setup.handoff(snapshot=reordered) == result
+    assert len(setup.transport.requests) == 3

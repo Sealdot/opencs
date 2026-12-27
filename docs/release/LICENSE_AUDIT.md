@@ -5,6 +5,18 @@ opinion. Status: **maintainer authorization recorded; bounded kit-source trace c
 U1 and U2 are recorded below for this authorized release. No third-party license is replaced by
 OpenCS's Apache declaration.
 
+## 0.1.0a5 inventory update
+
+The allowlist adds 26 files to the public 0.1.0a2 checkout. They cover billing
+imports and checks, portable baselines, the offline viewer, synthetic examples,
+tests and guides. These changes come from the OpenCS development snapshots.
+The existing public media files are unchanged. No new vendored library, runtime
+dependency, development dependency version or third-party notice was found in
+the delta. Playwright and Chromium are local verification tools and are excluded
+from the distribution. The generated viewer contains the project's own scripts,
+styles and synthetic examples. The original authorization and its limits below
+remain the basis for the included material.
+
 ## Selected public baseline
 
 The source is an exact allowlisted snapshot of the local candidate commit recorded

@@ -1,0 +1,57 @@
+{
+  "format": "opencs.billing.v1",
+  "scope": {
+    "tenant_id": "lab",
+    "conversation_id": "chat2",
+    "customer_id": "c3"
+  },
+  "expect": {
+    "mode": "agent_bot",
+    "external_conversation_id": "thread6",
+    "team_id": 17,
+    "reply_template": "review_pending",
+    "required_fields": [
+      "plan",
+      "duplicate_charge",
+      "amount"
+    ]
+  },
+  "replay_unchanged": true,
+  "mapping": {
+    "columns": {
+      "org": "tenant_id",
+      "chat": "conversation_id",
+      "turn": "event_id",
+      "type": "kind",
+      "key": "ref",
+      "job": "action_id",
+      "http": "status",
+      "desk": "team_id"
+    },
+    "kinds": {
+      "incoming": "event_received",
+      "lookup": "tool_attempt",
+      "grant": "tool_prepared",
+      "found": "tool_succeeded",
+      "transfer": "handoff_requested",
+      "note": "context",
+      "route": "assignment",
+      "queue_open": "open"
+    }
+  },
+  "events": [
+    {"key": "r1", "org": "lab", "chat": "chat2", "turn": "m1", "type": "incoming", "customer_id": "c3", "occurred_at": "2026-09-07T08:00:00Z", "intent": "billing_dispute"},
+    {"key": "r2", "org": "lab", "chat": "chat2", "turn": "m1", "type": "lookup", "name": "get_customer", "job": "a", "arguments": {"customer_id": "c3"}},
+    {"key": "r3", "org": "lab", "chat": "chat2", "turn": "m1", "type": "grant", "name": "get_customer", "job": "a", "authorized": true},
+    {"key": "r4", "org": "lab", "chat": "chat2", "turn": "m1", "type": "found", "name": "get_customer", "job": "a", "value": {"plan": "business"}},
+    {"key": "r5", "org": "lab", "chat": "chat2", "turn": "m1", "type": "lookup", "name": "get_invoice", "job": "b", "arguments": {"customer_id": "c3"}},
+    {"key": "r6", "org": "lab", "chat": "chat2", "turn": "m1", "type": "grant", "name": "get_invoice", "job": "b", "authorized": true},
+    {"key": "r7", "org": "lab", "chat": "chat2", "turn": "m1", "type": "found", "name": "get_invoice", "job": "b", "value": {"duplicate_charge": true, "amount": 215}},
+    {"key": "r8", "org": "lab", "chat": "chat2", "turn": "m1", "type": "reply", "job": "p", "template_id": "review_pending", "draft_replaced": false, "target": "thread6", "delivery": "sent", "http": 200},
+    {"key": "r9", "org": "lab", "chat": "chat2", "turn": "m1", "type": "transfer", "job": "h", "desk": 17, "reason": "refund_requires_approval"},
+    {"key": "r10", "org": "lab", "chat": "chat2", "turn": "m1", "type": "resolution_recorded", "resolution": "pending_human"},
+    {"key": "r11", "org": "lab", "chat": "chat2", "turn": "m1", "type": "note", "job": "h:context", "target": "thread6", "delivery": "sent", "http": 200, "private": true, "facts": {"get_customer": {"ref": "r4", "fields": {"plan": "business"}}, "get_invoice": {"ref": "r7", "fields": {"duplicate_charge": true, "amount": 215}}}},
+    {"key": "r12", "org": "lab", "chat": "chat2", "turn": "m1", "type": "route", "job": "h:assignment", "target": "thread6", "delivery": "sent", "http": 200, "desk": 17},
+    {"key": "r13", "org": "lab", "chat": "chat2", "turn": "m1", "type": "queue_open", "job": "h:open", "target": "thread6", "delivery": "sent", "http": 200, "state": "open"}
+  ]
+}

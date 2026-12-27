@@ -215,7 +215,7 @@ wheels = [
 
 [[package]]
 name = "opencs"
-version = "0.1.0a2"
+version = "0.1.0a5"
 source = { virtual = "." }
 
 [package.dev-dependencies]

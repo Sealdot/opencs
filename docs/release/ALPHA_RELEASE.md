@@ -1,57 +1,36 @@
-# OpenCS 0.1.0a1 — Python 3.13 Validation Preview
+# OpenCS 0.1.0a5 — Offline handoff replay and regression checks
 
-GitHub **prerelease** for offline development. APIs remain unstable; this preview
-cannot be used for production customer service.
+Explore a failed handoff without a server. Download [OpenCS-Replay.html](https://github.com/Sealdot/opencs/releases/download/v0.1.0a5/OpenCS-Replay.html) and open it locally in a current Chromium browser. The Chinese interface starts with a synthetic case where an HTTP 200 response hides a wrong-team assignment.
 
-## Changes from 0.1.0a0
+## Changes since v0.1.0a1
 
-- CI runs the complete offline checks on Python 3.12 and 3.13, explicitly selects
-  the interpreter and asserts its actual version before validation.
-- Each version builds and freshly installs wheel and sdist, verifies the normal
-  billing demo and three expected fault scenarios for each installation, and
-  confirms that rebuilding from sdist produces an identical wheel.
-- Matrix failures are independent, and artifacts/evidence have version-specific
-  names. Installation examples and package metadata now use 0.1.0a1.
-- Runtime APIs, D1–D6 domain rules, provider scope and dependency versions are
-  unchanged. The original v0.1.0a0 tag and attachments remain available.
+- Inspect delivery receipts, evidence from multiple turns and a private handoff summary. Simulate acceptance, first reply, unanswered requests and late callbacks after retry.
+- Load de-identified billing cases, map event fields and inspect the timeline. The page processes files in memory and makes no network requests. Remove sensitive information before importing.
+- Compare cases by stable ID with portable `opencs.baseline.v1` files in the viewer or CLI. Unexpectedly passing negative controls require review.
+- Separate changed expectations from fixes. In the nine-case demo, adopt the current result for CS-001. The original score stays at 6/9 with one fix. The revised expectations match 7/9. Review the changed cases before saving a baseline and export the comparison to keep the original expectations.
 
-## Try it
+## Try the Python checks
 
-Python 3.12+ is required; 3.12 and 3.13 are validated. Other versions are unverified.
-Runtime and build dependencies are empty. No Docker, provider account, API key or
-model download is needed for the offline billing demo.
+Use a clean Python 3.12 or 3.13 virtual environment and the downloaded wheel. The runtime uses the standard library.
 
-Follow the [README](https://github.com/Sealdot/opencs/blob/v0.1.0a1/README.md) to build
-from source or install the wheel with `--no-index --no-deps --no-build-isolation`.
-The normal billing demo exits 0 with `pending_human`; `forbidden-tool`,
-`tool-failure` and `send-timeout` intentionally exit 1. Decisions and responses are
-scripted, provider_calls=0, and replay does not add external actions.
+```sh
+python -m pip --isolated install --no-index --no-deps opencs-0.1.0a5-py3-none-any.whl
+python -I -m opencs.check
+python -I -m opencs.check --write-examples cases
+python -I -m opencs.check --batch cases --save-baseline before.json
+python -I -m opencs.check --batch cases --baseline before.json
+```
 
-## Verification and attachments
+The normal demonstration exits 0 with `pending_human`. The original `forbidden-tool`, `tool-failure` and `send-timeout` injections each exit 1. See the [walkthrough](https://github.com/Sealdot/opencs/blob/v0.1.0a5/docs/guide.md), [viewer guide](https://github.com/Sealdot/opencs/blob/v0.1.0a5/docs/replay.md) and [regression guide](https://github.com/Sealdot/opencs/blob/v0.1.0a5/docs/regression.md).
 
-The Release includes wheel, rebuildable sdist, the exact allowlisted public-source
-snapshot, SHA256SUMS and a sanitized verification record. SOURCE_BASELINE.json
-identifies the reviewed public source commit and selected file hashes; archives
-exclude private workspace assets, Git history, caches and credentials.
+## Verify the downloads
 
-Release publication requires push CI and manually dispatched frozen-snapshot CI
-on the exact tagged public commit, for both Python versions. Run links and actual
-test counts accompany the Release in its verification record. The installer
-verifier blocks sockets during all eight demo runs and compares rebuilt wheel
-bytes. This evidence covers the offline reference runtime only.
+The six attached files are the standalone viewer, wheel, rebuildable sdist, allowlisted public source archive, `VERIFICATION.json` and `SHA256SUMS`. Download all six to one directory and run `shasum -a 256 -c SHA256SUMS` or `sha256sum -c SHA256SUMS`. The checksums cover the attached files, excluding the checksum list itself. Use the attached public source archive for the exact inventory and `SOURCE_BASELINE.json` hashes. GitHub also generates its own source archives.
 
-## Limits and license
+The verification record links the tagged commit and CI runs. Each Python version checks both installation formats, expected failures and reproducible wheel builds.
 
-State, deduplication and audit remain process-local memory; restart loses them.
-Production persistence, recovery, horizontal scaling and deployment are unverified.
-`pending_human` and successful assignment do not mean human acceptance or resolution.
-Real Chatwoot authentication/queues, OpenAI inference/model quality and Voice/media
-integrations remain `live_not_run`. Resolution, Correctness and Grounding remain
-`not_evaluated` in this demo; there is no aggregate model-quality score.
+## Preview limits
 
-Apache-2.0 is the declared license. Developer dependencies keep their own licenses
-and are not bundled into the runtime. The
-[license audit](https://github.com/Sealdot/opencs/blob/v0.1.0a1/docs/release/LICENSE_AUDIT.md)
-retains the maintainer authorization, bounded kit-source trace and evidence limits.
-Security/community reporting contacts remain in SECURITY.md and CODE_OF_CONDUCT.md.
-PyPI publication, Python 3.14+ and new live integrations are outside this release.
+APIs are unstable. Use synthetic or authorized, pre-redacted inputs only. Imported observations cannot establish a person's identity or a completed refund. State, deduplication and audit are process-local. Restarting loses them. Live Chatwoot, model inference and Voice integrations remain `live_not_run`. Model quality remains `not_evaluated`. Production use, Python 3.14+ validation and PyPI publication are outside this GitHub prerelease.
+
+OpenCS is distributed under [Apache-2.0](https://github.com/Sealdot/opencs/blob/v0.1.0a5/LICENSE). See the [source and license audit](https://github.com/Sealdot/opencs/blob/v0.1.0a5/docs/release/LICENSE_AUDIT.md) for scope and provenance.
