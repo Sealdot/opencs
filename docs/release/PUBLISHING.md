@@ -1,6 +1,29 @@
 # Candidate handoff and concrete publication steps
 
-## Subsequent offline preview: 0.1.0a1
+## Offline handoff replay preview (0.1.0a5)
+
+Follow the subsequent preview process below using the current version and the
+public repository's reviewed base. Keep all previous tags and attachments.
+Use the exact public file list and commit the generated baseline separately.
+The baseline identifies the reviewed public source commit before the freeze.
+
+1. Check the exported snapshot before generating caches. Run the locked checks,
+   including the Node comparisons, and install both package formats on Python
+   3.12 and 3.13. Exercise the generated HTML headlessly with networking disabled
+   as described in the [viewer guide](../replay.md).
+2. Preserve the reviewed commits when merging the PR. Require the push and
+   manually dispatched frozen checks on the same final main commit. Verify both
+   Python jobs, their distinct artifacts and the expected failure outcomes.
+3. Compare the wheel, sdist and viewer hashes across Python jobs. Match the
+   viewer against both installed packages. Verify the allowlisted public source
+   archive and baseline. Tag the verified main commit as `v0.1.0a5` and check
+   its tag workflow before publishing the GitHub prerelease.
+4. Attach `OpenCS-Replay.html`, the wheel, sdist, public source tarball,
+   sanitized `VERIFICATION.json` and `SHA256SUMS`. Verify the downloaded files
+   against the manifest. Exclude machine paths, raw logs and local test records.
+   Keep PyPI and live services outside the release.
+
+## Subsequent offline preview: 0.1.0a1 (historical)
 
 The maintainer authorized merging PR #4 and publishing its Python 3.13 validation
 follow-up on 2026-10-12. Publish a new GitHub prerelease, keeping the existing

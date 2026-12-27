@@ -36,6 +36,58 @@ def run(command: list[str], cwd: Path, *, expected: int = 0) -> subprocess.Compl
     return result
 
 
+def check_cli(
+    python: Path, cwd: Path, *args: str, expected: int = 0, module: str = "opencs.check"
+) -> None:
+    command = (
+        "import runpy, socket, sys\n"
+        "def blocked(*args, **kwargs):\n"
+        "    raise AssertionError('Offline check attempted network access')\n"
+        "socket.socket = socket.create_connection = blocked\n"
+        f"runpy.run_module({module!r}, run_name='__main__')\n"
+    )
+    run([str(python), "-I", "-c", command, *args], cwd, expected=expected)
+
+
+def check_imports(python: Path, cwd: Path) -> dict[str, Any]:
+    check_cli(python, cwd, "--write-examples", "cases")
+    output = cwd / "review.json"
+    command = ("--batch", "cases", "--output", str(output))
+    check_cli(python, cwd, *command)
+    clean = json.loads(output.read_text())
+    assert clean["passed"] == clean["total"] == 2
+    assert all(row["review"]["scenario_passed"] is None for row in clean["cases"])
+    example = cwd / "cases" / "billing-mapped.json"
+    case = json.loads(example.read_text())
+    case["events"][-2]["desk"] = 9
+    example.write_text(json.dumps(case))
+    check_cli(python, cwd, *command, expected=1)
+    damaged = json.loads(output.read_text())
+    assert damaged["failed"] == damaged["passed"] == 1
+    issue = damaged["cases"][0]["review"]["issues"][0]
+    assert issue["code"] == "team_mismatch" and issue["evidence_refs"]
+    baseline = str(cwd / "baseline.json")
+    check_cli(python, cwd, *command, "--save-baseline", baseline, "--accept-current", expected=1)
+    check_cli(python, cwd, *command, "--baseline", baseline)
+    matched = json.loads(output.read_text())["comparison"]
+    assert matched["passed"] and matched["counts"]["expected_failure"] == 1
+    case["events"][-2]["desk"] = 17
+    example.write_text(json.dumps(case))
+    check_cli(python, cwd, *command, "--baseline", baseline, expected=1)
+    assert json.loads(output.read_text())["comparison"]["counts"]["unexpected_pass"] == 1
+    example.write_text("{}")
+    check_cli(python, cwd, *command, expected=2)
+    invalid = json.loads(output.read_text())
+    assert invalid["invalid"] == invalid["passed"] == 1
+    return {
+        "valid_cases": clean["total"],
+        "fault": issue,
+        "invalid_inputs": invalid["invalid"],
+        "baseline_matches": matched["matched"],
+        "unexpected_pass_detected": True,
+    }
+
+
 def verify(dist: Path) -> dict[str, Any]:
     wheels, sources = list(dist.glob("*.whl")), list(dist.glob("*.tar.gz"))
     if len(wheels) != 1 or len(sources) != 1:
@@ -148,17 +200,21 @@ def verify(dist: Path) -> dict[str, Any]:
                 ("open-timeout", "open_unknown"),
                 ("unsupported-promise", "draft_replaced"),
                 ("early-done", "turn_without_handoff"),
+                ("human-accepted", None),
+                ("first-reply", None),
+                ("unanswered", None),
+                ("late-callback", None),
             ):
                 output = cwd / "checks" / f"{case}.json"
-                command = (
-                    "import runpy, socket, sys\n"
-                    "def blocked(*args, **kwargs):\n"
-                    "    raise AssertionError('Offline check attempted network access')\n"
-                    "socket.socket = socket.create_connection = blocked\n"
-                    f"sys.argv = ['check', '--case', {case!r}, '--output', {str(output)!r}]\n"
-                    "runpy.run_module('opencs.check', run_name='__main__')\n"
+                check_cli(
+                    python,
+                    cwd,
+                    "--case",
+                    case,
+                    "--output",
+                    str(output),
+                    expected=int(reason is not None),
                 )
-                run([str(python), "-I", "-c", command], cwd, expected=int(reason is not None))
                 review = json.loads(output.read_text())
                 assert review["offline_passed"] is (reason is None)
                 assert review["human_acceptance"] == "not_verified"
@@ -166,7 +222,22 @@ def verify(dist: Path) -> dict[str, Any]:
                     assert reason in review["reasons"]
                 else:
                     assert review["facts_in_note"] == 2
+                if case in {"human-accepted", "first-reply", "unanswered", "late-callback"}:
+                    sim = review["simulation"]
+                    assert sim["case"] == case and sim["ai_paused"] is True
+                    assert (sim["first_reply"] == "simulated") == (case == "first-reply")
+                    assert sim["rejected_callbacks"] == int(case in {"unanswered", "late-callback"})
                 reviews[case] = review
+            installation["import_checks"] = check_imports(python, cwd)
+            check_cli(python, cwd, module="opencs.replay")
+            page = (cwd / "OpenCS-Replay.html").read_bytes()
+            assert b"connect-src 'none'" in page and b"function createReader" in page
+            assert "事件时间线".encode() in page
+            installation["replay_sha256"] = hashlib.sha256(page).hexdigest()
+            if evidence["installations"]:
+                assert (
+                    installation["replay_sha256"] == evidence["installations"][0]["replay_sha256"]
+                )
             installation["handoff_reviews"] = reviews
             evidence["installations"].append(installation)
         extracted = root / "sdist-source"
@@ -198,7 +269,7 @@ def main() -> None:
     evidence = verify(args.dist)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(evidence, indent=2) + "\n")
-    print("PASS: fresh wheel + sdist installs; 22 expected offline outcomes; identical rebuild")
+    print("PASS: fresh wheel + sdist installs; 30 scenarios + 6 batch outcomes; identical rebuild")
 
 
 if __name__ == "__main__":

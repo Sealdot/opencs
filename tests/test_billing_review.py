@@ -196,3 +196,190 @@ def test_cli_read_write_and_no_false_pass(
     with pytest.raises(SystemExit):
         main()
     assert src.read_text() == "invalid trace"
+
+
+@pytest.mark.parametrize(
+    ("mutation", "reason"),
+    [
+        ("note_target", "channel_target_mismatch"),
+        ("public_503", "reply_receipt_conflict"),
+        ("after_request", "reply_after_handoff"),
+        ("unauthorized", "tool_authorization_conflict"),
+        ("missing_authorization", "tool_authorization_conflict"),
+        ("wrong_action", "reply_receipt_conflict"),
+        ("wrong_method", "channel_target_mismatch"),
+        ("missing_http_audit", "channel_sequence_inconsistent"),
+        ("wrong_event", "delivery_inconsistent"),
+        ("result_before_preparation", "delivery_inconsistent"),
+        ("wrong_turn", "tool_authorization_conflict"),
+        ("wrong_team", "team_mismatch"),
+    ],
+)
+def test_recheck_contradictory_evidence(mutation: str, reason: str) -> None:
+    trace = run_billing(case="control")
+    rows = trace["audit"]
+    by_kind = {r["kind"]: r["data"] for r in rows}
+    requests = trace["channel_requests"]
+    if mutation == "note_target":
+        requests[1]["url"] = requests[1]["url"].replace("/42/", "/99/")
+    elif mutation == "public_503":
+        by_kind["output_result"]["result"]["status"] = 503
+    elif mutation == "after_request":
+        start = next(i for i, r in enumerate(rows) if r["kind"] == "output_prepared")
+        public = rows[start : start + 3]
+        del rows[start : start + 3]
+        pos = next(i for i, r in enumerate(rows) if r["kind"] == "handoff_delivery_prepared")
+        rows[pos:pos] = public
+    elif mutation == "unauthorized":
+        by_kind["tool_prepared"]["authorized"] = False
+    elif mutation == "missing_authorization":
+        trace["audit"] = [r for r in rows if r["kind"] != "tool_prepared"]
+    elif mutation == "wrong_action":
+        by_kind["output_result"]["result"]["action_id"] = "other"
+    elif mutation == "wrong_method":
+        requests[1]["method"] = "GET"
+    elif mutation == "missing_http_audit":
+        trace["audit"] = [r for r in rows if r["kind"] != "channel_http_prepared"]
+    elif mutation == "wrong_event":
+        for kind in ("handoff_delivery_prepared", "handoff_delivery_result"):
+            by_kind[kind]["event_id"] = "other"
+    elif mutation == "result_before_preparation":
+        pos = next(i for i, r in enumerate(rows) if r["kind"] == "handoff_delivery_prepared")
+        rows.insert(pos, rows.pop())
+    elif mutation == "wrong_turn":
+        by_kind["tool_succeeded"]["event_id"] = "other"
+    else:
+        requests[2]["body"]["team_id"] = 17
+    result = check(trace)
+    assert result["scenario_passed"] is True
+    assert result["offline_passed"] is False
+    issue = next(i for i in result["issues"] if i["code"] == reason)
+    assert issue["next_action"] and issue["evidence_refs"]
+    assert set(issue["evidence_refs"]) <= {r["ref"] for r in trace["audit"]}
+    if mutation == "after_request":
+        assert len(issue["evidence_refs"]) >= 2
+
+
+@pytest.mark.parametrize(("configured", "actual"), [(9, 9), (17, 17), (17, 9)])
+def test_numeric_team_binding_is_independent_of_assignment(configured: int, actual: int) -> None:
+    trace = run_billing(case="control")
+    rows = {r["kind"]: r["data"] for r in trace["audit"]}
+    snapshot = rows["handoff_requested"]["snapshot"]
+    snapshot["to"]["id"] = str(configured)
+    rows["handoff_delivery_prepared"]["target"] = deepcopy(snapshot["to"])
+    trace["result"]["handoff"] = deepcopy(snapshot)
+    trace["channel_requests"][1]["body"]["content"] = json.dumps(snapshot)
+    trace["channel_requests"][2]["body"]["team_id"] = actual
+    review = check(trace)
+    assert review["offline_passed"] is (configured == actual)
+    assert ("team_mismatch" in review["reasons"]) is (configured != actual)
+
+
+def test_private_brief_uses_only_confirmed_facts_and_marks_gaps() -> None:
+    trace = run_billing(case="two-turns")
+    note = trace["channel_requests"][1]["body"]["content"]
+    snapshot = json.loads(note)
+    assert list(snapshot)[0] == "summary"
+    brief = snapshot["summary"]
+    assert "Billing dispute" in brief and "Duplicate charge flagged" in brief
+    assert "enterprise" in brief and "amount 500" in brief
+    assert "invoice ID" in brief and "Human approval" in brief
+    assert all(ref in brief for ref in snapshot["evidence_refs"])
+    assert "Please send it" not in brief
+    assert "500" not in trace["channel_requests"][0]["body"]["content"]
+    missing = run_billing(fault="tool-failure")["result"]["handoff"]["summary"]
+    assert "Check the invoice" in missing and "amount 500" not in missing
+    assert "Duplicate charge flagged" not in missing
+
+
+@pytest.mark.parametrize(
+    ("case", "path", "rejected"),
+    [
+        ("human-accepted", ["requested", "accepted"], 0),
+        ("first-reply", ["requested", "accepted", "in_progress"], 0),
+        ("unanswered", ["requested"], 1),
+        ("late-callback", ["requested", "failed", "requested"], 1),
+    ],
+)
+def test_synthetic_responsibility_observations(case: str, path: list[str], rejected: int) -> None:
+    trace = run_billing(case=case)
+    assert trace["passed"] and trace["provider_calls"] == 0
+    review = check(json.loads(json.dumps(trace)))
+    assert review == trace["review"] and review["human_acceptance"] == "not_verified"
+    assert review["resolution"] == "pending_human"
+    exercise = review["simulation"]
+    assert exercise["states"] == path and exercise["rejected_callbacks"] == rejected
+    assert exercise["attempt"] == (2 if case == "late-callback" else 1)
+    assert exercise["version"] == len(path)
+    assert (exercise["first_reply"] == "simulated") == (case == "first-reply")
+    assert (exercise["acceptance"] == "simulated") == ("accepted" in path)
+    assert exercise["ai_paused"] and trace["simulation"]["no_new_calls"]
+    for callback in trace["simulation"]["callbacks"]:
+        assert callback["replay_unchanged"] is True
+    assert trace["simulation"]["audit"][-1]["kind"] == "agent_suppressed"
+    assert len(trace["channel_requests"]) == 4
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["replay", "event", "scope", "missing", "paused", "version", "response", "output", "deleted"],
+)
+def test_simulated_transitions_require_consistent_evidence(change: str) -> None:
+    trace = run_billing(case="first-reply")
+    sim = trace["simulation"]
+    if change == "replay":
+        sim["callbacks"][0]["replay_unchanged"] = False
+    elif change == "event":
+        sim["audit"][1]["data"]["event_id"] = "other"
+    elif change == "scope":
+        sim["audit"][1]["tenant_id"] = "elsewhere"
+    elif change == "missing":
+        sim["callbacks"].pop()
+    elif change == "paused":
+        sim["follow_up"]["status"] = "completed"
+    elif change == "version":
+        sim["callbacks"][1]["expected_version"] = 1
+    elif change == "response":
+        sim["callbacks"][0]["status"] = "rejected"
+    elif change == "output":
+        sim["no_new_calls"] = False
+    else:
+        del trace["simulation"]
+    result = check(trace)
+    assert not result["offline_passed"] and "simulation_inconsistent" in result["reasons"]
+    assert "simulation" not in result
+
+
+def test_summary_must_agree_with_evidence_even_if_all_copies_match() -> None:
+    trace = run_billing(case="two-turns")
+    request = next(r for r in trace["audit"] if r["kind"] == "handoff_requested")
+    snapshot = request["data"]["snapshot"]
+    snapshot["summary"] = "Refund complete"
+    trace["result"]["handoff"] = deepcopy(snapshot)
+    trace["channel_requests"][1]["body"]["content"] = json.dumps(snapshot)
+    assert check(trace)["reasons"] == ["summary_inconsistent"]
+
+
+@pytest.mark.parametrize(
+    ("record", "reason"),
+    [
+        ("resolution_recorded", "request_missing_or_inconsistent"),
+        ("output_result", "reply_receipt_conflict"),
+        ("agent_requested", "action_mismatch"),
+    ],
+)
+def test_other_turn_cannot_supply_an_action_or_resolution(record: str, reason: str) -> None:
+    trace = run_billing(case="two-turns")
+    row = next(r for r in trace["audit"] if r["kind"] == record)
+    row["data"]["event_id"] = "unrelated"
+    assert reason in check(trace)["reasons"]
+
+
+def test_independent_binding_detects_uniform_request_retargeting() -> None:
+    trace = run_billing(case="two-turns")
+    for row in trace["audit"]:
+        if row["kind"] == "channel_http_prepared":
+            row["data"]["url"] = row["data"]["url"].replace("/42/", "/99/")
+    for request in trace["channel_requests"]:
+        request["url"] = request["url"].replace("/42/", "/99/")
+    assert check(trace)["reasons"] == ["channel_target_mismatch"]

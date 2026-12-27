@@ -4,6 +4,9 @@ Start with the [two-turn billing replay](../README.md#run-a-case). Use the [audi
 
 | Task | Reference |
 | --- | --- |
+| Compare batches and review expected failures | [Regression baselines](regression.md) |
+| Explore the handoff timeline and trace failures | [Offline replay page](replay.md) |
+| Import a de-identified conversation or run a batch | [Mapping and CI](billing-import.md) |
 | Run the sample and reproduce a failure | [Billing commands](../opencs/examples/README.md) |
 | Understand how the runtime is assembled | [Application ports](../opencs/application/ports.py) and [runtime](../opencs/application/runtime.py) |
 | Check a delivery receipt | [Chatwoot handoff modes](../adapters/CHATWOOT_HANDOFF.md) and [webhook ingress](../adapters/CHATWOOT_WEBHOOK.md) |

@@ -1,6 +1,6 @@
 # Security Policy
 
-OpenCS 0.1.0a0 is an offline development preview. No version is supported for
+OpenCS 0.1.0a5 is an offline development preview. No version is supported for
 production use, and no security response SLA is promised.
 
 Do not post secrets, customer data or exploit details in public issues. Report

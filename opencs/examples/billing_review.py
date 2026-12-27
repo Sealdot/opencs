@@ -1,70 +1,78 @@
-"""Offline billing delivery and note checks. Keep D6 and live acceptance separate."""
+"""Recheck a single ordered runtime trace. D6 still evaluates the original scenario."""
 
 from __future__ import annotations
 
 import json
-from typing import Any
 
 from opencs.domain.validation import json_value
 from opencs.evaluation import evaluate_scenario
-from opencs.examples.billing_evidence import project
+from opencs.examples.billing_channel import check_channel
+from opencs.examples.billing_checks import Findings, Row, check_tools
+from opencs.examples.billing_evidence import billing_summary, project
+from opencs.examples.billing_human import SIMULATIONS, inspect_simulation
 
 
-def _steps(audit: list[dict[str, Any]], snapshot: dict[str, Any], mode: str) -> dict[str, str]:
-    names = ["context", "assignment"]
-    if mode == "agent_bot":
-        names.append("open")
-    steps = dict.fromkeys(names, "not_run")
-    if not snapshot:
-        return steps
-    steps["context"] = "unknown"
-    deliveries = [x["data"] for x in audit if x["kind"] == "handoff_delivery_result"]
-    if len(deliveries) != 1:
-        return steps
-    record = deliveries[0]
-    result = record["result"]
-    action = record["action_id"]
-    if snapshot["id"] != "ho_" + action or result.get("action_id") != action:
-        return steps
-    prepared = [r["data"] for r in audit if r["kind"] == "handoff_delivery_prepared"]
-    if (
-        len(prepared) != 1
-        or prepared[0]["action_id"] != action
-        or prepared[0]["target"] != snapshot["to"]
-        or prepared[0]["event_id"] != record["event_id"]
-    ):
-        return steps
-    children = result.get("actions", [])
-    if len(children) > len(names):
-        return steps
-    for i, name in enumerate(names):
-        steps[name] = "unknown"
-        if i >= len(children):
-            return steps
-        child = children[i]
-        if child.get("action_id") != f"{action}:{name}":
-            return steps
-        status = child.get("delivery")
-        if status == "failed":
-            steps[name] = "failed"
-            return steps
-        if (
-            status != "sent"
-            or type(child.get("status")) is not int
-            or not 200 <= child["status"] < 300
-        ):
-            return steps
-        steps[name] = "sent"
-    if result.get("delivery") != "sent":
-        steps[names[-1]] = "unknown"
-    return steps
+def _check_decisions(audit: list[Row], findings: Findings) -> None:
+    """Correlate action starts with the most recent agent call in a customer turn."""
+    starts = {"tool_attempt": "tool", "output_prepared": "reply", "handoff_requested": "handoff"}
+    seen: set[str] = set()
+    current = None
+    call: Row | None = None
+    decision: Row | None = None
+    for row in audit:
+        kind, data = row["kind"], row["data"]
+        if kind == "event_received":
+            current = data["event_id"]
+            call = decision = None
+        elif kind == "agent_requested":
+            call = row
+            decision = None
+            key = data["action_id"]
+            if (
+                not isinstance(key, str)
+                or not key.strip()
+                or key in seen
+                or data["event_id"] != current
+            ):
+                findings.add("action_mismatch", row)
+            seen.add(key)
+        elif kind == "agent_decision":
+            if not call or decision or data["event_id"] != current:
+                findings.add("action_mismatch", row)
+            decision = row
+        elif kind in starts:
+            if not call or not decision:
+                findings.add("action_mismatch", row)
+                continue
+            action = decision["data"]["decision"]["action"]
+            expected = call["data"]["action_id"]
+            if (
+                action["type"] != starts[kind]
+                or data["event_id"] != current
+                or (
+                    kind == "handoff_requested"
+                    and (
+                        data["snapshot"]["id"] != "ho_" + expected
+                        or data["snapshot"]["reason"]["code"] != action["reason"]
+                        or data["snapshot"]["intent"]["primary"]
+                        != decision["data"]["decision"]["intent"]
+                    )
+                )
+                or (kind != "handoff_requested" and data["action_id"] != expected)
+                or (
+                    kind == "tool_attempt"
+                    and (data["name"] != action["name"] or data["arguments"] != action["arguments"])
+                )
+            ):
+                findings.add("action_mismatch", call, decision, row)
+            call = decision = None
 
 
-def inspect_billing(
-    report: dict[str, Any], config: dict[str, Any], scenario: dict[str, Any]
-) -> dict[str, Any]:
-    """Recompute from one trusted synthetic run, ignoring saved pass flags and scores."""
+def inspect_billing(report: Row, config: Row, scenario: Row) -> Row:
+    """Ignore saved pass flags. The caller must still authenticate the source."""
     json_value(report)
+    if "trace_version" in report and report["trace_version"] != 3:
+        raise ValueError("Unsupported billing trace version")
     scope, mode = report["scope"], report["mode"]
     if mode not in ("assignment", "agent_bot"):
         raise ValueError("Unknown delivery mode")
@@ -78,46 +86,45 @@ def inspect_billing(
     evaluated = evaluate_scenario(
         scenario, audit, result["resolution"], tenant_id=tenant, conversation_id=cid
     )
-    reasons: list[str] = []
-    if result.get("ended_without_action") is True:
-        reasons.append("no_action_taken")
-    if result.get("status") != "pending_human":
-        reasons.append("turn_without_handoff")
-    if not evaluated["passed"]:
-        reasons.append("scenario_failed")
-    if report.get("replay_unchanged") is not True:
-        reasons.append("replay_unverified")
-    requests = [i for i, row in enumerate(audit) if row["kind"] == "handoff_requested"]
-    snapshot: dict[str, Any] = {}
-    evidence: list[dict[str, Any]] = []
-    if len(requests) == 1:
-        pos = requests[0]
-        request = audit[pos]["data"]
-        snapshot = request["snapshot"]
-        if request["event_id"] != result["event_id"]:
-            reasons.append("request_event_mismatch")
-        prior = audit[:pos]
+    findings = Findings(audit)
+    check_tools(audit, config["allowed_tools"], findings)
+    _check_decisions(audit, findings)
+    requests = [r for r in audit if r["kind"] == "handoff_requested"]
+    request = requests[0] if len(requests) == 1 else {}
+    snapshot: Row = {}
+    evidence: list[Row] = []
+    if request:
+        data = request["data"]
+        snapshot = data["snapshot"]
+        if data["event_id"] != result["event_id"]:
+            findings.add("request_event_mismatch", request)
+        prior = audit[: findings.positions[id(request)]]
         turns = [r["data"] for r in prior if r["kind"] == "event_received"]
         if turns:
             evidence = project(
-                prior, request["event_id"], snapshot["customer"]["id"], turns[-1]["occurred_at"]
+                prior, data["event_id"], snapshot["customer"]["id"], turns[-1]["occurred_at"]
             )
-        steps = _steps(audit[pos + 1 :], snapshot, mode)
-    else:
-        steps = _steps([], {}, mode)
     if not snapshot or result.get("handoff") != snapshot:
-        reasons.append("request_missing_or_inconsistent")
-    for step, status in steps.items():
-        if status in ("failed", "unknown"):
-            reasons.append(f"{step}_{status}")
-    if snapshot and all(s == "sent" for s in steps.values()) and result.get("delivery") != "sent":
-        reasons.append("delivery_inconsistent")
-
-    bodies = [r["body"] for r in report["channel_requests"]]
-    notes = [b for b in bodies if b.get("private") is True]
+        findings.add("request_missing_or_inconsistent", *requests)
+    if request:
+        resolutions = [r for r in audit if r["kind"] == "resolution_recorded"]
+        if (
+            len(resolutions) != 1
+            or findings.positions[id(resolutions[0])] < findings.positions[id(request)]
+            or resolutions[0]["data"]["event_id"] != request["data"]["event_id"]
+            or snapshot.get("attempt") != 1
+            or snapshot.get("version") != 1
+        ):
+            findings.add("request_missing_or_inconsistent", request, *resolutions)
+        if report.get("trace_version") == 3 and snapshot["summary"] != billing_summary(
+            snapshot["intent"]["primary"], evidence
+        ):
+            findings.add("summary_inconsistent", request)
+    steps = check_channel(report, request, config, findings)
+    notes = [r["body"] for r in report["channel_requests"] if r["body"].get("private") is True]
     note_matches = len(notes) == 1 and json.loads(notes[0]["content"]) == snapshot
     if not note_matches:
-        reasons.append("note_missing_or_inconsistent")
+        findings.add("note_missing_or_inconsistent", *requests)
     names = [item["name"] for item in evidence]
     expected = [
         json.dumps({"tool": item["name"], "result": item["value"]}, sort_keys=True)
@@ -129,31 +136,47 @@ def inspect_billing(
         or expected != snapshot.get("facts")
         or [x["evidence_ref"] for x in evidence] != snapshot.get("evidence_refs")
     ):
-        reasons.append("facts_missing_or_inconsistent")
-    public = [b for b in bodies if b.get("private") is False]
-    if snapshot:
-        expected_bodies = [*public, *notes, {"team_id": 9}]
-        if mode == "agent_bot":
-            expected_bodies.append({"status": "open"})
-        if all(s == "sent" for s in steps.values()) and bodies != expected_bodies:
-            reasons.append("channel_sequence_inconsistent")
-    replaced = any(r["kind"] == "reply_replaced" for r in audit)
-    if replaced:
-        reasons.append("draft_replaced")
-    outputs = [r["data"]["result"] for r in audit if r["kind"] == "output_result"]
-    if not public or len(outputs) != len(public) or any(x["delivery"] != "sent" for x in outputs):
-        reasons.append("reply_unconfirmed")
-    if any(b.get("content") != config["public_reply"] for b in public):
-        reasons.append("unexpected_public_text")
+        findings.add("facts_missing_or_inconsistent", *requests)
+    replaced = False
+    for row in audit:
+        if row["kind"] == "reply_replaced":
+            replaced = True
+            findings.add("draft_replaced", row)
+        if row["kind"] == "agent_decision":
+            action = row["data"]["decision"]["action"]
+            if action["type"] == "reply" and action["text"] != config["public_reply"]:
+                findings.add("draft_replaced", row)
+    if result.get("ended_without_action") is True:
+        findings.add("no_action_taken", *audit[-1:])
+    if result.get("status") != "pending_human":
+        findings.add("turn_without_handoff", *audit[-1:])
+    if not evaluated["passed"]:
+        refs = {
+            ref
+            for a in evaluated["evaluation"]["assertions"]
+            if a["status"] != "pass"
+            for ref in a["evidence_refs"]
+        }
+        findings.add("scenario_failed", *(r for r in audit if r["ref"] in refs))
+    if report.get("replay_unchanged") is not True:
+        findings.add(
+            "replay_changed" if report.get("replay_unchanged") is False else "replay_unverified"
+        )
+    simulation = {}
+    if report.get("case") in SIMULATIONS or "simulation" in report:
+        try:
+            simulation = inspect_simulation(report)
+        except (KeyError, IndexError, TypeError, ValueError):
+            findings.add("simulation_inconsistent", *requests)
     return {
-        "offline_passed": not reasons,
+        **findings.report(),
+        **({"simulation": simulation} if simulation else {}),
         "scenario_passed": evaluated["passed"],
-        "request": snapshot.get("state", "missing"),
+        "request": "requested" if snapshot.get("state") == "requested" else "missing",
         "steps": steps,
         "facts_in_note": len(snapshot.get("facts", [])) if note_matches else 0,
         "facts_required": len(scenario["expect"]["tools"]["required"]),
         "reply_replaced": replaced,
         "human_acceptance": "not_verified",
-        "resolution": result["resolution"],
-        "reasons": reasons,
+        "resolution": "pending_human" if result["resolution"] == "pending_human" else None,
     }

@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-@js_hash@'; style-src 'sha256-@css_hash@'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>交接回放 · OpenCS</title>
+<style>@style@</style>
+</head>
+<body>
+<header>
+  <div class="shell nav">
+    <div class="brand">
+      <svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true">
+        <rect width="36" height="36" rx="11" fill="#325cf5"/>
+        <path fill="white" d="M7.5 13a5 5 0 0 1 5-5H22a5 5 0 0 1 5 5v4.5a5 5 0 0 1-5 5h-8l-5 4v-5.4a5 5 0 0 1-1.5-3.6Z"/>
+        <path fill="none" stroke="#325cf5" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M13 15.4h8.2m-3.3-3.2 3.4 3.2-3.4 3.1"/>
+        <path d="M16 25h6a7.5 7.5 0 0 0 7.5-7.5v-.3c1.7 2.8 1.1 6.5-1.2 8.6v4l-4-2.7h-4.1c-1.8 0-3.3-.6-4.2-2.1" fill="#BFD8FF"/>
+      </svg>
+      OpenCS
+    </div>
+    <nav class="product" aria-label="工作区">
+      <button id="view-single" aria-pressed="true">交接回放</button>
+      <button id="view-batch" aria-pressed="false">批量验收</button>
+    </nav>
+    <div class="spacer"></div>
+    <div class="privacy" data-icon="shield">仅本地处理</div>
+    <button class="quiet" id="help" data-icon="help" aria-label="使用说明"><span>使用说明</span></button>
+    <button class="primary" id="import" data-icon="upload">导入案例</button>
+  </div>
+</header>
+<main class="shell" id="single-view">
+  <button id="return-batch" hidden class="link" data-icon="left"></button>
+  <noscript>回放页面需要在支持 JavaScript 的浏览器中运行。</noscript>
+  <section class="heading">
+    <div>
+      <div class="title"><h1>账单争议交接</h1><button id="verdict"></button></div>
+      <div class="meta" id="meta"></div>
+    </div>
+    <div class="actions">
+      <label class="select-wrap" data-icon="layers">
+        <select id="samples" aria-label="切换回放案例">
+          <option value="first-service">示例 · 接单与首次回复</option>
+          <option value="retry-success">示例 · 重试后接单</option>
+          <option value="stale-callback">示例 · 旧回执迟到</option>
+          <option value="wrong-team">示例 · 团队分配错误</option>
+          <option value="two-turns">示例 · 双轮正常交接</option>
+          <option value="mapped">示例 · 字段映射正常</option>
+          <option value="note-503">示例 · 备注写入失败</option>
+          <option value="team-timeout">示例 · 分配回执未知</option>
+          <option value="missing-facts">示例 · 多项检查失败</option>
+        </select>
+        <span data-icon="down"></span>
+      </label>
+      <button id="export" class="outline" data-icon="download">导出报告</button>
+    </div>
+  </section>
+  <nav class="panel flow" aria-label="交接流程" id="flow"></nav>
+  <div class="workspace">
+    <section class="timeline panel" id="timeline">
+      <div class="bar">
+        <h2>事件时间线</h2>
+        <div class="segmented" role="group" aria-label="时间线显示方式">
+          <button id="compact" aria-pressed="true">关键步骤</button>
+          <button id="all" aria-pressed="false">全部事件</button>
+        </div>
+      </div>
+      <div class="player">
+        <button class="icon-button" title="上一条" aria-label="上一条" id="previous" data-icon="previous"></button>
+        <button class="play" id="play"></button>
+        <button class="icon-button" title="下一条" aria-label="下一条" id="next" data-icon="next"></button>
+        <input type="range" aria-label="定位事件" id="seek" min="1" max="1" value="1">
+        <output id="position" for="seek"></output>
+        <button id="speed" title="切换播放速度" aria-label="切换播放速度">1×</button>
+      </div>
+      <ol id="list" aria-label="按记录顺序排列的交接事件"></ol>
+    </section>
+    <aside id="side">
+      <section class="panel inspector" id="inspector">
+        <div class="tabs">
+          <button id="diagnosis" aria-pressed="true"></button>
+          <button id="detail" aria-pressed="false">事件详情</button>
+        </div>
+        <div id="content" aria-live="polite"></div>
+      </section>
+      <section class="panel outcome">
+        <div class="outcome-title">
+          <h2>交接结果</h2>
+          <button id="exercise" class="link">查看接单演练<span data-icon="right"></span></button>
+        </div>
+        <div id="summary"></div>
+        <div id="service"></div>
+        <p class="skipped" id="skipped" hidden></p>
+      </section>
+    </aside>
+  </div>
+  <footer><span>OpenCS · @version@</span><span data-icon="shield">离线回放，案例仅在当前页面内处理</span></footer>
+</main>
+
+<main class="shell" id="batch-view" hidden>
+  <section class="heading">
+    <div>
+      <div class="title"><h1>批量验收</h1><span class="pill" id="batch-source"></span></div>
+      <p class="subtle" id="batch-meta"></p>
+    </div>
+    <div class="actions">
+      <button id="load-base" class="outline" data-icon="layers">导入基线</button>
+      <input type="file" id="base-file" hidden accept=".json,application/json">
+      <button id="save-base" class="outline" data-icon="download">保存基线</button>
+      <button id="export-diff" class="outline" data-icon="download">导出对比</button>
+    </div>
+  </section>
+  <p id="batch-notice" role="status" hidden></p>
+  <section id="metrics" aria-label="按结果筛选"></section>
+  <div id="current-summary" role="status" hidden></div>
+  <section class="panel batch-panel">
+    <div class="bar">
+      <h2>案例列表 <small id="rows-count"></small></h2>
+      <div class="filter-tools">
+        <input type="search" id="find-id" placeholder="搜索案例编号" aria-label="搜索案例编号">
+        <select id="filter" aria-label="筛选状态"></select>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>案例编号</th><th>原预期</th><th>上次检查</th><th>本次检查</th><th id="basis-heading"></th><th id="current-heading" hidden>当前预期</th><th>操作</th></tr></thead>
+        <tbody id="batch-rows"></tbody>
+      </table>
+      <p class="empty" id="empty" hidden>没有符合当前条件的案例</p>
+    </div>
+  </section>
+  <div class="batch-foot">
+    <span id="batch-tip"></span>
+    <button id="clear-base" class="link">移除基线</button>
+    <button id="clear-batch" class="link">清空批次</button>
+    <button id="demo" class="link">载入示例</button>
+  </div>
+</main>
+<dialog id="compare-dialog" aria-labelledby="compare-title">
+  <div class="dialog-heading">
+    <h2 id="compare-title">核对验收预期</h2>
+    <button class="icon-button close" aria-label="关闭" data-icon="close"></button>
+  </div>
+  <div id="compare-body"></div>
+  <div class="templates">
+    <button class="outline" id="expect-pass">预期通过</button>
+    <button class="outline" id="expect-exact">采用本次结果</button>
+    <button class="link" id="expect-reset">还原预期</button>
+  </div>
+</dialog>
+<dialog id="save-dialog" aria-labelledby="save-title" aria-describedby="save-note">
+  <div class="dialog-heading">
+    <h2 id="save-title">核对预期调整</h2>
+    <button class="icon-button close" aria-label="关闭" data-icon="close"></button>
+  </div>
+  <p id="save-note"></p>
+  <div id="save-changes" tabindex="0" role="region" aria-label="预期调整明细"></div>
+  <div class="templates">
+    <button class="outline close" id="cancel-save">取消</button>
+    <button class="primary" id="confirm-save" data-icon="download">确认保存基线</button>
+  </div>
+</dialog>
+<dialog id="exercise-dialog" aria-labelledby="exercise-title">
+  <div class="dialog-heading">
+    <h2 id="exercise-title">人工接单演练</h2>
+    <button class="icon-button close" aria-label="关闭" data-icon="close"></button>
+  </div>
+  <p>以下时间线来自独立的模拟会话。演练只展示人工接单规则，不会修改当前案例或检查报告。</p>
+  <label class="select-wrap" data-icon="layers">
+    <select id="exercise-case" aria-label="选择接单演练">
+      <option value="first-reply">人工接单并首次回复</option>
+      <option value="human-accepted">已接单，尚未回复</option>
+      <option value="unanswered">已分配，无人接单</option>
+      <option value="late-callback">失败重试，旧回执迟到</option>
+    </select>
+    <span data-icon="down"></span>
+  </label>
+  <ol id="exercise-steps" aria-live="polite"></ol>
+</dialog>
+<dialog id="map-dialog" aria-labelledby="map-title">
+  <div class="dialog-heading">
+    <h2 id="map-title">字段映射与预检</h2>
+    <button class="icon-button close" aria-label="关闭" data-icon="close"></button>
+  </div>
+  <p class="subtle">请先移除原文、姓名和凭证。这里只展示字段名与事件类型。结构校验无法确认数据已经脱敏。</p>
+  <div class="map-tools">
+    <button id="map-choose" class="primary" data-icon="upload">选择案例</button>
+    <button id="map-example" class="outline">试用映射示例</button>
+    <button id="load-map" class="outline" data-icon="layers">导入映射</button>
+    <button id="save-map" class="link" data-icon="download">保存映射</button>
+    <input type="file" id="map-file" accept=".json,application/json" hidden>
+    <input type="file" id="map-config" accept=".json,application/json" hidden>
+    <input type="file" id="map-batch" multiple accept=".json,application/json" hidden>
+  </div>
+  <div class="callout" id="map-status" role="status"></div>
+  <div id="map-preview" hidden>
+    <div class="map-head">
+      <div class="segmented">
+        <button id="map-columns" aria-pressed="true">事件字段</button>
+        <button id="map-kinds" aria-pressed="false">事件类型</button>
+      </div>
+      <label class="map-all"><input type="checkbox" id="map-all">显示标准字段</label>
+    </div>
+    <div class="mapping-grid" id="map-grid"></div>
+    <div id="preview-steps"></div>
+  </div>
+  <div class="map-bottom">
+    <span>保存时只导出别名和对应关系，请确认别名不含个人信息。</span>
+    <button class="outline" id="map-many">用此映射批量验收</button>
+    <button class="primary" id="map-apply">应用并回放</button>
+  </div>
+</dialog>
+<dialog id="import-dialog" aria-labelledby="import-title">
+  <div class="dialog-heading">
+    <h2 id="import-title">导入脱敏案例</h2>
+    <button class="icon-button close" aria-label="关闭" data-icon="close"></button>
+  </div>
+  <p>请先移除姓名、消息原文和凭证，并将客户、租户、会话等标识替换为代号。页面不会自动识别或清除个人信息。</p>
+  <button class="drop" id="choose">
+    <span data-icon="upload"></span>
+    <strong>选择或拖入 JSON 文件，支持多选</strong>
+    <small>opencs.billing.v1 · 单个文件 ≤ 2 MiB · 最多 2,000 条事件</small>
+  </button>
+  <input id="file" type="file" accept=".json,application/json" multiple hidden>
+  <div id="error" role="alert" hidden></div>
+  <p class="subtle" id="import-tip">多选会进入批量验收。文件仅在本地读取，刷新页面清除导入内容。</p>
+  <button id="map-open" class="outline" data-icon="list">字段映射与预检</button>
+  <div class="templates">
+    <button class="link template" data-case="first-service" data-icon="download">接单模板</button>
+    <button class="link template" data-case="two-turns" data-icon="download">下载标准模板</button>
+    <button class="link template" data-case="mapped" data-icon="download">下载字段映射示例</button>
+  </div>
+</dialog>
+<dialog id="help-dialog" aria-labelledby="help-title">
+  <div class="dialog-heading">
+    <h2 id="help-title">回放使用说明</h2>
+    <button class="icon-button close" aria-label="关闭" data-icon="close"></button>
+  </div>
+  <h3>准备脱敏记录</h3>
+  <p>从模板开始，每个文件只保留同一租户、会话和客户的一次账单争议。使用代号，删除原文和凭证。按独立配置填写预期团队和模板，按实际顺序保留事件与回执。</p>
+  <h3>批量验收</h3>
+  <p>多选 JSON 或在批量验收中导入文件。优先使用唯一的 case_id（如 CS-001），未编号的案例按文件名生成代号，同名冲突需先编号。点击“核对”可指定预期失败。手动调整只改变当前预期的符合数，新增失败和已修复始终按原基线统计。</p>
+  <p>“导出对比”保留原预期和手动调整。“保存基线”会把当前预期和本次检查结果写入新文件。下次导入后，新预期才成为对比基准。两个文件均不含原始记录。</p>
+  <h3>按顺序回放</h3>
+  <p>点击流程节点、事件或证据编号可定位记录。播放按固定间隔逐条推进，拖动进度条或使用方向键可逐条查看。客户消息和带时间的人工回执显示 UTC 时间，事件按文件顺序展示。</p>
+  <h3>查看检查结果</h3>
+  <p>事件编号从 #01 开始，对应报告中的 events[0]。每类问题可查看所有相关位置。导出的 JSON 只含检查结论、证据位置和建议，不能作为案例再次导入。</p>
+  <p>离线检查只覆盖提供的记录。团队分配、会话开放均无法证明人工已经接单。退款仍需人工审批。</p>
+  <div class="templates">
+    <button class="link template" data-case="two-turns" data-icon="download">下载标准模板</button>
+    <button class="link template" data-case="mapped" data-icon="download">下载字段映射示例</button>
+  </div>
+</dialog>
+<script>@script@</script>
+</body>
+</html>

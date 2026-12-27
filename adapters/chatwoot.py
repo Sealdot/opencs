@@ -59,6 +59,7 @@ class ChatwootAdapter:
         team_id: int | None = None,
         before_request: Callable[[dict[str, Any]], None] | None = None,
         handoff_mode: Literal["assignment", "agent_bot"] = "assignment",
+        summary_first: bool = False,
     ) -> None:
         self.base_url = checked_url(base_url)
         self.account_id = positive_id(account_id)
@@ -78,6 +79,7 @@ class ChatwootAdapter:
         if not isinstance(handoff_mode, str) or handoff_mode not in {"assignment", "agent_bot"}:
             raise AdapterError("Unsupported Chatwoot handoff mode")
         self.handoff_mode = handoff_mode
+        self.summary_first = summary_first
         # Process-local replay protection, not a durable outbox or recovery worker.
         self._handoff_lock = RLock()
         self._handoff_deliveries: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
@@ -256,6 +258,14 @@ class ChatwootAdapter:
         external_id, inbox_id = self._targets[conversation_id], self.inbox_id
         context = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, allow_nan=False)
         fingerprint = json.dumps([target, team_id, mode, context], separators=(",", ":"))
+        if self.summary_first and "summary" in snapshot:
+            # Preserve the JSON contract and canonical replay key while leading with the brief.
+            context = json.dumps(
+                {"summary": snapshot["summary"], **snapshot},
+                indent=2,
+                ensure_ascii=False,
+                allow_nan=False,
+            )
         key = (tenant_id, action_id)
         with self._handoff_lock:
             previous = self._handoff_deliveries.get(key)

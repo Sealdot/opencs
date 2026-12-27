@@ -63,7 +63,12 @@ def _package_files() -> dict[str, bytes]:
         is_example = (
             relative.parts[:3] == ("opencs", "examples", "data") and relative.suffix == ".json"
         )
-        if is_code or is_example:
+        is_replay = relative.parent == Path("opencs/replay_web") and relative.suffix in {
+            ".html",
+            ".css",
+            ".js",
+        }
+        if is_code or is_example or is_replay:
             files[name] = data
     return files
 

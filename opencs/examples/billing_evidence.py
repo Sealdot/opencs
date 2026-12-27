@@ -8,7 +8,7 @@ from opencs.domain import Event
 # These fields belong to the single-dispute demo. Never copy a full tool payload.
 _FIELDS: dict[str, dict[str, type | tuple[type, ...]]] = {
     "get_customer": {"plan": str},
-    "get_invoice": {"duplicate_charge": bool, "amount": (int, float)},
+    "get_invoice": {"duplicate_charge": bool, "amount": (int, float), "invoice_id": str},
 }
 
 
@@ -38,7 +38,12 @@ def billing_evidence(event: Event, audit: list[dict[str, Any]]) -> list[dict[str
 
 
 def project(
-    scoped: list[dict[str, Any]], event_id: str, customer_id: str, occurred_at: str
+    scoped: list[dict[str, Any]],
+    event_id: str,
+    customer_id: str,
+    occurred_at: str,
+    *,
+    superseded: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     turns = [i for i, r in enumerate(scoped) if r["kind"] == "event_received"]
     if not turns or scoped[turns[-1]]["data"]["event_id"] != event_id:
@@ -46,6 +51,7 @@ def project(
     at = datetime.fromisoformat(occurred_at)
     selection: dict[str, dict[str, Any]] = {}
     pending: dict[str, tuple[str, dict[str, Any]]] = {}
+    latest: dict[str, str] = {}
     invoice_id: str | None = None
     intent: str | None = None
     start = turns[-2] if len(turns) > 1 else turns[-1]
@@ -57,6 +63,7 @@ def project(
             ):
                 return []
             pending.clear()
+            latest.clear()
         elif kind == "agent_decision":
             current = data["decision"]["intent"]
             if intent is not None and current != intent:
@@ -66,6 +73,7 @@ def project(
         elif kind == "tool_attempt":
             name = data["name"]
             selection.pop(name, None)
+            latest[name] = data["action_id"]
             pending[data["action_id"]] = (name, data["arguments"])
         elif kind in {"tool_failed", "tool_unknown", "tool_denied", "tool_suppressed"}:
             pending.pop(data["action_id"], None)
@@ -73,6 +81,11 @@ def project(
             name = data["name"]
             attempt = pending.pop(data["action_id"], None)
             if name not in _FIELDS or not attempt or attempt[0] != name:
+                continue
+            # Completing an older call cannot reinstate it, even on retry failure.
+            if latest.get(name) != data["action_id"]:
+                if superseded is not None:
+                    superseded.append(row)
                 continue
             value = data["value"]
             for source in (attempt[1], value):
@@ -98,3 +111,31 @@ def project(
             if fields and (name != "get_invoice" or "duplicate_charge" in fields):
                 selection[name] = {"name": name, "value": fields, "evidence_ref": row["ref"]}
     return [selection[name] for name in _FIELDS if name in selection]
+
+
+def billing_summary(intent: str, evidence: list[dict[str, Any]]) -> str:
+    """Give the reviewer a short, sourced brief without copying a customer message."""
+    sources = {e["name"]: e for e in evidence}
+    parts = ["Billing dispute." if intent == "billing_dispute" else "Billing review requested."]
+    customer = sources.get("get_customer")
+    invoice = sources.get("get_invoice")
+    if customer:
+        parts.append(f"Plan {customer['value']['plan']} [{customer['evidence_ref']}].")
+    else:
+        parts.append("Verify the customer plan.")
+    if invoice:
+        value = invoice["value"]
+        finding = (
+            "Duplicate charge flagged" if value["duplicate_charge"] else "No duplicate flagged"
+        )
+        if "amount" in value:
+            finding += f", amount {value['amount']}"
+        if "invoice_id" in value:
+            finding += f", invoice {value['invoice_id']}"
+        parts.append(f"{finding} [{invoice['evidence_ref']}].")
+    else:
+        parts.append("Check the invoice for a duplicate charge.")
+    if not invoice or "invoice_id" not in invoice["value"]:
+        parts.append("Verify the missing invoice ID.")
+    parts.append("Human approval required before any refund.")
+    return " ".join(parts)
