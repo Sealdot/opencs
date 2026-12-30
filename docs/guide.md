@@ -88,6 +88,8 @@ In `denied.json`, find the `tool_attempt` and `tool_denied` records for `issue_r
 
 From the checkout with Python 3.12 or 3.13, build without installing any runtime dependencies. The verifier installs each artifact into a separate temporary environment and runs four original cases, seven AgentBot scenarios, four responsibility simulations and three batch checks per installation. Each Python version covers 30 scenarios and six batch outcomes including expected failures.
 
+The billing checks write reports outside the checkout, in nested directories with spaces and accented characters. They read each report as UTF-8 JSON and check that replay leaves the result unchanged with zero provider calls.
+
 ```sh
 python -m scripts.build_package --out dist
 python -m scripts.verify_distributions --dist dist --output evidence/smoke.json

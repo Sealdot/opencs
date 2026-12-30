@@ -147,15 +147,15 @@ def test_packaged_billing_cli_runs_without_repository_or_dependencies(
     tmp_path: Path, fault: str
 ) -> None:
     wheel = tmp_path / build_backend.build_wheel(str(tmp_path))
-    report_path = tmp_path / "reports" / f"{fault}.json"
+    report_path = tmp_path / "billing reports" / "résumé" / f"{fault}.json"
     command = (
-        "import sys, socket\n"
+        "import pathlib, socket, sys\n"
         f"sys.path.insert(0, {str(wheel)!r})\n"
         "def forbid_network(*args, **kwargs):\n"
         "    raise AssertionError('Offline wheel must not access the network')\n"
         "socket.socket = socket.create_connection = forbid_network\n"
         "from opencs.examples import billing\n"
-        "assert '.whl/' in billing.__file__\n"
+        f"assert pathlib.Path(billing.__file__).is_relative_to({str(wheel)!r})\n"
         "assert billing.resource('policy.json')['allowed_tools']\n"
         f"sys.argv = ['billing', '--fault', {fault!r}, '--output', {str(report_path)!r}]\n"
         "exit_code = billing.main()\n"
@@ -170,8 +170,9 @@ def test_packaged_billing_cli_runs_without_repository_or_dependencies(
         text=True,
     )
     assert result.returncode == (0 if fault == "none" else 1), result.stderr
+    assert report_path.is_file(), f"Missing billing report at {report_path}: {result.stderr}"
     summary = json.loads(result.stdout)
-    report = json.loads(report_path.read_text())
+    report = json.loads(report_path.read_text(encoding="utf-8"))
     for value in (summary, report):
         assert value["fault"] == fault
         assert value["passed"] is (fault == "none")

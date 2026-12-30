@@ -164,7 +164,7 @@ def verify(dist: Path) -> dict[str, Any]:
                 )
                 expected = 0 if fault == "none" else 1
                 run([str(python), "-I", "-c", command], cwd, expected=expected)
-                data = json.loads(report.read_text())
+                data = json.loads(report.read_text(encoding="utf-8"))
                 assert data["fault"] == fault and data["passed"] is (fault == "none")
                 assert data["replay_unchanged"] and data["provider_calls"] == 0
                 assert (
